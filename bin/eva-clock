@@ -449,6 +449,172 @@ class GfxDigits:
     def delete(self):
         return _wrap_tmux("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\" % self.id)
 
+import ctypes, subprocess, re, unicodedata
+
+class Metrics:
+    """CPU, memory, swap, disk and battery for macOS, read without extra packages."""
+    def __init__(self):
+        self.lib = ctypes.CDLL("/usr/lib/libSystem.dylib")
+        self.lib.mach_host_self.restype = ctypes.c_uint32
+        self.host = self.lib.mach_host_self()
+        self.page = os.sysconf("SC_PAGESIZE")
+        self.memsize = self._sysctl_u64(b"hw.memsize")
+        self.prev_cpu = self._cpu_ticks()
+        self.batt, self.batt_t = None, 0.0
+
+    def _sysctl_u64(self, name):
+        v = ctypes.c_uint64(0); n = ctypes.c_size_t(8)
+        self.lib.sysctlbyname(name, ctypes.byref(v), ctypes.byref(n), None, 0)
+        return v.value
+
+    def _cpu_ticks(self):
+        arr = (ctypes.c_uint32 * 4)(); n = ctypes.c_uint32(4)
+        self.lib.host_statistics(self.host, 3, arr, ctypes.byref(n))
+        return list(arr)  # user, system, idle, nice
+
+    def cpu(self):
+        cur = self._cpu_ticks()
+        d = [c - p for c, p in zip(cur, self.prev_cpu)]
+        self.prev_cpu = cur
+        tot = sum(d)
+        return 0.0 if tot <= 0 else 100.0 * (tot - d[2]) / tot
+
+    def mem(self):
+        arr = (ctypes.c_uint32 * 38)(); n = ctypes.c_uint32(38)
+        self.lib.host_statistics64(self.host, 4, arr, ctypes.byref(n))
+        used = (arr[35] - arr[22]) + arr[3] + arr[32]   # app (internal - purgeable) + wired + compressed
+        return 100.0 * used * self.page / self.memsize
+
+    def swap(self):
+        class XSW(ctypes.Structure):
+            _fields_ = [("total", ctypes.c_uint64), ("avail", ctypes.c_uint64), ("used", ctypes.c_uint64),
+                        ("pagesize", ctypes.c_uint32), ("enc", ctypes.c_bool)]
+        x = XSW(); n = ctypes.c_size_t(ctypes.sizeof(x))
+        self.lib.sysctlbyname(b"vm.swapusage", ctypes.byref(x), ctypes.byref(n), None, 0)
+        return 0.0 if not x.total else 100.0 * x.used / x.total
+
+    def disk(self):
+        p = "/System/Volumes/Data" if os.path.exists("/System/Volumes/Data") else "/"
+        s = os.statvfs(p)
+        return 100.0 * (1 - s.f_bavail / s.f_blocks)
+
+    def battery(self):
+        if time.time() - self.batt_t > 30:
+            self.batt_t = time.time()
+            try:
+                out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=2).stdout
+                m = re.search(r"(\d+)%", out)
+                self.batt = float(m.group(1)) if m else None
+            except Exception:
+                self.batt = None
+        return self.batt
+
+
+METER_ON = (134, 224, 160)     # nominal green
+METER_BAD = (214, 58, 44)      # alarm red
+METER_OFF = (24, 11, 10)       # unlit bar
+METER_LINE = (230, 38, 30)     # threshold line
+
+# name, reader, alarm test
+METERS = [
+    ("CPU", "cpu", lambda v: v > 85),
+    ("MEM", "mem", lambda v: v > 85),
+    ("SWP", "swap", lambda v: v > 75),
+    ("DSK", "disk", lambda v: v > 90),
+    ("BAT", "battery", lambda v: v < 20),
+]
+
+class MeterPanel:
+    """Life & shield meters: a column of 7 bars per metric, red threshold line, labels below."""
+    LEVELS, BAR_ROWS, COLW = 7, 3, 8
+
+    def __init__(self):
+        self.cw, self.ch = _cell_px()
+        self.id = 0x300000 + (os.getpid() & 0xFFFF)
+        try:
+            self.m = Metrics()
+        except Exception:
+            self.m = None
+        self.vals, self.t, self.n, self.sent = [], 0.0, 0, None
+
+    def sample(self):
+        if self.m is None or time.time() - self.t < 1.0:
+            return
+        self.t = time.time()
+        vals = []
+        for name, attr, bad in METERS:
+            try:
+                v = getattr(self.m, attr)()
+            except Exception:
+                v = None
+            if v is not None:
+                vals.append((name, max(0.0, min(100.0, v)), bad(v)))
+        self.vals = vals
+
+    def width(self, n):
+        return n * self.COLW
+
+    def _image(self, n):
+        cols = self.width(n)
+        W, H = int(round(cols * self.cw)), int(round(self.BAR_ROWS * self.ch))
+        canvas = bytearray(W * H * 4)
+        def rect(x0, y0, x1, y1, c):
+            x0, x1 = max(0, int(x0)), min(W, int(x1))
+            for y in range(max(0, int(y0)), min(H, int(y1))):
+                o = y * W * 4
+                canvas[o + x0 * 4:o + x1 * 4] = bytes((*c, 255)) * (x1 - x0)
+        pitch = (H - 2) / self.LEVELS
+        colpx = W / n
+        margin = colpx * 0.09
+        for i, (_, v, bad) in enumerate(self.vals[:n]):
+            lit = int(round(v / 100 * self.LEVELS))
+            for k in range(self.LEVELS):            # k = 0 is the bottom bar
+                y1 = H - 1 - k * pitch
+                y0 = y1 - pitch * 0.70
+                c = (METER_BAD if bad else METER_ON) if k < lit else METER_OFF
+                rect(i * colpx + margin, y0, (i + 1) * colpx - margin, y1, c)
+        ly = H - 1 - 5 * pitch + pitch * 0.15        # between the 5th and 6th bar, as in the library
+        rect(0, ly - 1.5, W, ly + 1.5, METER_LINE)
+        data = base64.b64encode(zlib.compress(bytes(canvas), 1)).decode()
+        out = []
+        for j in range(0, len(data), 4096):
+            more = 1 if j + 4096 < len(data) else 0
+            ctrl = ("a=T,q=2,f=32,o=z,s=%d,v=%d,i=%d,U=1,c=%d,r=%d,m=%d"
+                    % (W, H, self.id, cols, self.BAR_ROWS, more)) if j == 0 else "m=%d" % more
+            out.append(_wrap_tmux("\x1b_G%s;%s\x1b\\" % (ctrl, data[j:j + 4096])))
+        return "".join(out)
+
+    def render(self, n):
+        """Image escape (only when values change) and 4 rows of cells n*COLW wide."""
+        self.sample()
+        n = min(n, len(self.vals))
+        if n <= 0:
+            return "", None
+        key = (n, tuple((round(v), b) for _, v, b in self.vals[:n]))
+        img = ""
+        if key != self.sent:
+            img, self.sent = self._image(n), key
+        cols = self.width(n)
+        idc = "\x1b[38;2;%d;%d;%dm" % ((self.id >> 16) & 255, (self.id >> 8) & 255, self.id & 255)
+        rows = [idc + PLACEHOLDER + ROW_DIACRITICS[r] + ROW_DIACRITICS[0] + PLACEHOLDER * (cols - 1) + RST
+                for r in range(self.BAR_ROWS)]
+        labels = ""
+        for name, v, bad in self.vals[:n]:
+            t = "%s %d%%" % (name, round(v))
+            labels += (RED if bad else DIM) + t.center(self.COLW) + RST
+        rows.append(labels)
+        return img, rows
+
+    def delete(self):
+        return _wrap_tmux("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\" % self.id)
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+def vis_width(s):
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in _ANSI.sub("", s))
+
+_METERS = None
+
 _GFX = None
 
 def frame_gfx(countdown):
@@ -476,6 +642,18 @@ def frame_gfx(countdown):
     side = [label, other, scale, DIM + now.strftime("%Y.%m.%d %a").upper() + RST + "   " + status]
     show_side = cols >= W + 4 + 50
     out = [" " + cells[i] + ("   " + side[i] if show_side else "") for i in range(4)]
+    global _METERS
+    if show_side and os.environ.get("EVA_METERS", "1") != "0":
+        if _METERS is None:
+            _METERS = MeterPanel()
+        used = 1 + W + 3 + max(vis_width(x) for x in side) + 4
+        n = min(len(METERS), (cols - used - 2) // MeterPanel.COLW)
+        if n >= 2:
+            mimg, mrows = _METERS.render(n)
+            if mrows:
+                img += mimg
+                start = cols - _METERS.width(min(n, len(_METERS.vals))) - 1
+                out = [out[i] + "\x1b[K\x1b[%dG" % (start + 1) + mrows[i] for i in range(4)]
     return img + "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
 
 def main():
@@ -492,8 +670,12 @@ def main():
         try:
             tty.setcbreak(fd)
             def on_resize(*_):
-                global _GFX
+                global _GFX, _METERS
                 _GFX = None
+                if _METERS is not None:
+                    sys.stdout.write(_METERS.delete())
+                    _METERS.sent = None
+                    _METERS.cw, _METERS.ch = _cell_px()
                 sys.stdout.write("\x1b[2J")
             signal.signal(signal.SIGWINCH, on_resize)
             while True:
@@ -507,6 +689,8 @@ def main():
         finally:
             if _GFX is not None:
                 sys.stdout.write(_GFX.delete())
+            if _METERS is not None:
+                sys.stdout.write(_METERS.delete())
             termios.tcsetattr(fd, termios.TCSADRAIN, old)
             sys.stdout.write("\x1b[?25h\x1b[?1049l")
             sys.stdout.flush()
