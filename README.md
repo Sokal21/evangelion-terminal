@@ -14,11 +14,11 @@ nominal `#5ee39b`, info `#4c96ff`.
 |---|---|---|
 | `ghostty/config` | Ghostty config: palette, Share Tech Mono + Shippori Mincho for kanji, padding, EVA Dock icon, launches `eva-session` | `~/.config/ghostty/config` |
 | `ghostty/shaders/eva.glsl` | Shader: CRT tube (curvature, scanlines, chromatic aberration, phosphor glow, rolling band, grain; knobs at the top), hex field (A.T. field monitor), hazard tape in the padding, vignette; hexes light up around the text cursor, trail on cursor jumps, ripple on focus | `~/.config/ghostty/shaders/eva.glsl` |
-| `bin/eva-clock` | Live red seven-segment clock with milliseconds and unlit segments. `--strip` = 3-line pinned strip, `-c` = countdown to `EVA_LIMIT` (default `18:00`). `q` quits | `~/.local/bin/eva-clock` |
+| `bin/eva-clock` | Live red seven-segment clock with milliseconds, drawn with Unicode sextants: slanted segments with pointed ends, round colons, smaller seconds, unlit segments visible (as in the Evangelion UI). `--strip` = 4-line pinned strip, `-c` = countdown to `EVA_LIMIT` (default `18:00`). `q` quits | `~/.local/bin/eva-clock` |
 | `bin/eva-logo` | Braille NERV mark in amber that sometimes glitches and mutates into a second figure in red (`--mutate`, `--static`, `EVA_MUTATE_CHANCE`, default 0.25). Shown when each shell starts inside `eva-session` | `~/.local/bin/eva-logo` |
 | `art/*.txt` | The two braille drawings used by `eva-logo` | `~/.config/eva/art/` |
-| `bin/eva-session` | Starts each Ghostty window as tmux: clock pinned on top (3 lines), shell below | `~/.local/bin/eva-session` |
-| `tmux/tmux.conf` | tmux config used only by `eva-session` (own socket `-L eva`); keeps the clock pane at 3 lines | `~/.config/eva/tmux.conf` |
+| `bin/eva-session` | Starts each Ghostty window as tmux: clock pinned on top (4 lines), shell below | `~/.local/bin/eva-session` |
+| `tmux/tmux.conf` | tmux config used only by `eva-session` (own socket `-L eva`); keeps the clock pane at 4 lines | `~/.config/eva/tmux.conf` |
 | `zsh/themes/eva.zsh-theme` | oh-my-zsh prompt: `┏━ 作戦部 ━▶ path ⎇ branch`, `警告 <code>` on failures, `現在時刻` clock on the right | `~/.oh-my-zsh/custom/themes/` |
 | `zsh/eva-banner.zsh` | Start screen: seven-segment `活動限界まで` countdown, INTERNAL/EXTERNAL readout, STOP…DANGER scale (Ghostty / Terminal.app outside tmux) | `~/.oh-my-zsh/custom/` |
 | `claude-code/themes/*.json` | Claude Code CLI themes: `eva-amber` (truecolor, Ghostty) and `eva-amber-ansi` (uses the ANSI palette, for Terminal.app) | `~/.claude/themes/` |

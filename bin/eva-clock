@@ -123,6 +123,94 @@ def render(text, s):
         lines.append("".join(out))
     return lines, W
 
+# ---- slanted seven-segment rasterizer (Evangelion UI style), drawn with sextants ----
+# Each terminal cell holds 2x3 sextant pixels; a sextant pixel is about 1.4x taller
+# than wide, so geometry is laid out in screen units and sampled per pixel.
+PX_ASPECT = float(os.environ.get("EVA_PX_ASPECT", "1.4"))   # pixel height / width
+SLANT = 0.16                                                 # italic lean
+
+def _seg_state(ch, x, y, W, H, T, gap):
+    on, h = SEGS[ch], T / 2
+    def horiz(yc):
+        return abs(y - yc) + max(0.0, (h + gap) - x, x - (W - h - gap)) <= h
+    def vert(xc, ya, yb):
+        return abs(x - xc) + max(0.0, ya - y, y - yb) <= h
+    best = 0
+    for s, inside in (("a", horiz(h)), ("g", horiz(H / 2)), ("d", horiz(H - h)),
+                      ("f", vert(h, h + gap, H / 2 - gap)), ("b", vert(W - h, h + gap, H / 2 - gap)),
+                      ("e", vert(h, H / 2 + gap, H - h - gap)), ("c", vert(W - h, H / 2 + gap, H - h - gap))):
+        if inside:
+            best = max(best, 2 if s in on else 1)
+    return best
+
+def seg_grid(text, rows_px):
+    """Pixel grid {(x,y): 1|2} for text; digits after the second ':' are smaller."""
+    H = float(rows_px)
+    big = (H, H * 0.58, H * 0.16)
+    small = (H * 0.74, H * 0.74 * 0.58, H * 0.74 * 0.16)
+    grid, xu, colons = {}, 0.0, 0                  # xu: pen position in screen units
+    for ch in text:
+        if ch == ":":
+            colons += 1
+        h_, w_, t_ = small if colons >= 2 and ch != ":" else big
+        yoff = H - h_
+        if ch in ":.":
+            r = big[2] * (0.62 if ch == ":" else 0.55)
+            wd = r * 2 + t_ * 0.6
+            cs = [(wd / 2, H * 0.34), (wd / 2, H * 0.70)] if ch == ":" else [(wd / 2, H - r)]
+            shape = lambda lx, ly: 2 if any((lx - cx) ** 2 + (ly - cy) ** 2 <= r * r for cx, cy in cs) else 0
+            adv, yo = wd + t_ * 0.5, 0.0
+        else:
+            shape = lambda lx, ly, c=ch, w=w_, hh=h_, t=t_: \
+                _seg_state(c, lx, ly, w, hh, t, t * 0.22) if 0 <= ly <= hh else 0
+            adv, yo = w_ + t_ * 0.75, yoff
+        x_first = int((xu - 1) * PX_ASPECT)
+        x_last = int((xu + adv + SLANT * H + 1) * PX_ASPECT)
+        for py in range(int(H)):
+            y = py + 0.5
+            for px in range(max(x_first, 0), x_last + 1):
+                lx = (px + 0.5) / PX_ASPECT - xu - SLANT * (H - y)
+                s = shape(lx, y - yo)
+                if s:
+                    grid[(px, py)] = max(grid.get((px, py), 0), s)
+        xu += adv
+    width_px = int((xu + SLANT * H) * PX_ASPECT) + 2
+    return grid, width_px
+
+def _sextant(mask):
+    if mask == 0: return " "
+    if mask == 63: return "█"
+    if mask == 21: return "▌"
+    if mask == 42: return "▐"
+    return chr(0x1FB00 + mask - 1 - (mask > 21) - (mask > 42))
+
+def render_seg(text, lines):
+    """Terminal lines drawing text as slanted seven-segment digits, `lines` rows tall."""
+    grid, Wpx = seg_grid(text, lines * 3)
+    out_lines = []
+    for cy in range(lines):
+        out, last = [], None
+        for cx in range((Wpx + 1) // 2):
+            st = [grid.get((cx * 2 + dx, cy * 3 + dy), 0) for dy in range(3) for dx in range(2)]
+            n2 = sum(1 for v in st if v == 2)
+            n1 = sum(1 for v in st if v == 1)
+            if n2:
+                mask = sum(1 << i for i, v in enumerate(st) if v == 2)
+                bgc = GHOST if (n1 and n1 + n2 == 6) else None
+                style = (LIT, bgc)
+            elif n1:
+                mask = sum(1 << i for i, v in enumerate(st) if v == 1)
+                style = (GHOST, None)
+            else:
+                mask, style = 0, None
+            if style != last:
+                out.append(RST if style is None else fg(style[0]) + (bg(style[1]) if style[1] else "\x1b[49m"))
+                last = style
+            out.append(_sextant(mask))
+        out.append(RST)
+        out_lines.append("".join(out))
+    return out_lines, (Wpx + 1) // 2
+
 def limit_dt(now):
     hh, mm = (os.environ.get("EVA_LIMIT", "18:00").split(":") + ["0"])[:2]
     return now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
@@ -154,18 +242,19 @@ def frame_compact(countdown):
         big, label = now.strftime("%H:%M:%S.") + ms, (RED + "現在時刻" + RST + " " + RED + "LOCAL TIME" + RST)
         other = DIM + "活動限界まで " + RST + CRM + hms(rem, ms=False) + RST + DIM + "  LIMIT " + \
             os.environ.get("EVA_LIMIT", "18:00") + RST
-    lines, W = render(big, -1)
+    lines, W = render_seg(big, 4)
     m = mode_for(rem)
     scale = " ".join((REDBG + " %s " % x + RST) if x == m else (DIM + x + RST)
                      for x in ("STOP", "SLOW", "NORMAL", "RACING", "DANGER"))
     blink = (now.microsecond // 500000) == 0
     status = (REDBG + " 警告 EMERGENCY " + RST) if (m in ("DANGER", "STOP") and blink) \
         else (TAPE + "╱╱╱" + RST + " " + DIM + "MAGI ONLINE" + RST)
-    side = [label + "   " + other,
+    side = [label,
+            other,
             scale,
             DIM + now.strftime("%Y.%m.%d %a").upper() + RST + "   " + status]
-    show_side = cols >= W + 4 + 60
-    out = [" " + lines[i] + ("   " + side[i] if show_side else "") for i in range(3)]
+    show_side = cols >= W + 4 + 50
+    out = [" " + lines[i] + ("   " + side[i] if show_side else "") for i in range(4)]
     return "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
 
 def frame(countdown, compact=False):
@@ -182,13 +271,13 @@ def frame(countdown, compact=False):
         big = now.strftime("%H:%M:%S.") + "%03d" % (now.microsecond // 1000)
         label = ("現在時刻", "LOCAL TIME")
         sub = "活動限界まで %s   LIMIT %s" % (hms(rem, ms=False), os.environ.get("EVA_LIMIT", "18:00"))
-    s = 1
-    for cand in (3, 2):
-        _, w = render(big, cand)
-        if w + 6 <= cols and 9 * cand + 8 <= rows:
-            s = cand
+    n = 4
+    for cand in (10, 8, 6, 5):
+        _, w = render_seg(big, cand)
+        if w + 6 <= cols and cand + 8 <= rows:
+            n = cand
             break
-    lines, W = render(big, s)
+    lines, W = render_seg(big, n)
     W = max(W, 60)
     pad = " " * max((cols - W) // 2, 1)
     m = mode_for(rem)
