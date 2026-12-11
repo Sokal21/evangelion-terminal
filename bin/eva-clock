@@ -300,12 +300,217 @@ def frame(countdown, compact=False):
     out.append(pad + REDBG + " " * W + RST)
     return "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
 
+# ---- graphics mode: real anti-aliased digits as an image (kitty graphics protocol) ----
+# The image is placed with Unicode placeholders, so it lives in this pane's text
+# grid and works inside tmux (allow-passthrough on). Ghostty and kitty support it.
+import zlib, base64, struct, fcntl, math
+
+PLACEHOLDER = "\U0010EEEE"
+ROW_DIACRITICS = ["̅", "̍", "̎", "̐", "̒", "̽", "̾", "̿",
+                  "͆", "͊", "͋", "͌"]
+GFX_LIT = (255, 43, 28)
+GFX_GHOST = (58, 10, 8)
+
+def _cell_px():
+    try:
+        buf = fcntl.ioctl(sys.stdout.fileno(), termios.TIOCGWINSZ, b"\0" * 8)
+        rows, cols, xp, yp = struct.unpack("HHHH", buf)
+        if xp and yp and rows and cols:
+            return xp / cols, yp / rows
+    except Exception:
+        pass
+    return 18.0, 40.0          # Retina guess when the terminal does not say
+
+def _wrap_tmux(seq):
+    if os.environ.get("TMUX"):
+        return "\x1bPtmux;" + seq.replace("\x1b", "\x1b\x1b") + "\x1b\\"
+    return seq
+
+class GfxDigits:
+    """Pre-rendered RGBA glyphs for 0-9 (big and small), ':' and '.'."""
+    def __init__(self, rows):
+        self.rows = rows
+        self.cw, self.ch = _cell_px()
+        self.H = int(round(rows * self.ch))
+        self.slant = 0.13
+        Hd = self.H * 0.90
+        top = self.H * 0.05
+        self.big = {d: self._digit(d, Hd, top) for d in "0123456789"}
+        hs = Hd * 0.70
+        self.small = {d: self._digit(d, hs, top + Hd - hs) for d in "0123456789"}
+        self.colon = self._dots(Hd, top, [0.33, 0.70], Hd * 0.075)
+        self.dot = self._dots(Hd, top, [0.93], Hd * 0.07)
+        self.space = Hd * 0.07
+        self.id = 0x200000 + (os.getpid() & 0xFFFF)
+
+    def _blank(self, w):
+        return [bytearray(w * 4) for _ in range(self.H)]
+
+    def _digit(self, d, Hd, top):
+        W, T = Hd * 0.50, Hd * 0.125
+        gap, h = T * float(os.environ.get("EVA_SEG_GAP", "0.65")), T / 2
+        lean = self.slant * Hd
+        gw = int(math.ceil(W + lean)) + 2
+        on = SEGS[d]
+        segs = {
+            "a": ("h", h), "g": ("h", Hd / 2), "d": ("h", Hd - h),
+            "f": ("v", h, h + gap, Hd / 2 - gap), "b": ("v", W - h, h + gap, Hd / 2 - gap),
+            "e": ("v", h, Hd / 2 + gap, Hd - h - gap), "c": ("v", W - h, Hd / 2 + gap, Hd - h - gap),
+        }
+        def inside(s, x, y):
+            k = segs[s]
+            if k[0] == "h":
+                return abs(y - k[1]) + max(0.0, (h + gap) - x, x - (W - h - gap)) <= h
+            return abs(x - k[1]) + max(0.0, k[2] - y, y - k[3]) <= h
+        rows = self._blank(gw)
+        sub = ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
+        y0, y1 = int(top), int(math.ceil(top + Hd))
+        for py in range(max(y0, 0), min(y1, self.H)):
+            row = rows[py]
+            for px in range(gw):
+                lit = ghost = 0
+                for ox, oy in sub:
+                    y = py + oy - top
+                    x = px + ox - 1 - self.slant * (Hd - y)
+                    if y < 0 or y > Hd or x < -1 or x > W + 1:
+                        continue
+                    hit = None
+                    for s in segs:
+                        if inside(s, x, y):
+                            hit = s
+                            break
+                    if hit is None:
+                        continue
+                    if hit in on: lit += 1
+                    else: ghost += 1
+                if lit or ghost:
+                    al, ag = lit / 4, ghost / 4
+                    a = al + ag
+                    i = px * 4
+                    for c in range(3):
+                        row[i + c] = int((GFX_LIT[c] * al + GFX_GHOST[c] * ag) / a)
+                    row[i + 3] = int(a * 255)
+        return gw, [bytes(r) for r in rows]
+
+    def _dots(self, Hd, top, ys, r):
+        lean = self.slant * Hd
+        gw = int(math.ceil(r * 2 + lean)) + 4
+        rows = self._blank(gw)
+        for py in range(self.H):
+            for px in range(gw):
+                cov = 0
+                for ox, oy in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
+                    y = py + oy - top
+                    x = px + ox - 2 - r - self.slant * (Hd - y)
+                    if any(x * x + (y - f * Hd) ** 2 <= r * r for f in ys):
+                        cov += 1
+                if cov:
+                    i = px * 4
+                    rows[py][i:i + 4] = bytes((*GFX_LIT, int(cov / 4 * 255)))
+        return gw, [bytes(r) for r in rows]
+
+    def layout(self, text):
+        glyphs, colons = [], 0
+        for ch in text:
+            if ch == ":":
+                colons += 1
+                glyphs.append(self.colon)
+            elif ch == ".":
+                glyphs.append(self.dot)
+            else:
+                glyphs.append((self.small if colons >= 2 else self.big)[ch])
+        return glyphs
+
+    def frame(self, text):
+        glyphs = self.layout(text)
+        sp = int(self.space)
+        width = sum(g[0] for g in glyphs) + sp * (len(glyphs) - 1)
+        cols = int(math.ceil(width / self.cw))
+        W = int(round(cols * self.cw))
+        canvas = bytearray(W * self.H * 4)
+        x = 0
+        for gw, rows in glyphs:
+            for y in range(self.H):
+                o = (y * W + x) * 4
+                canvas[o:o + gw * 4] = rows[y]
+            x += gw + sp
+        data = base64.b64encode(zlib.compress(bytes(canvas), 1)).decode()
+        out = []
+        for i in range(0, len(data), 4096):
+            more = 1 if i + 4096 < len(data) else 0
+            ctrl = ("a=T,q=2,f=32,o=z,s=%d,v=%d,i=%d,U=1,c=%d,r=%d,m=%d"
+                    % (W, self.H, self.id, cols, self.rows, more)) if i == 0 else "m=%d" % more
+            out.append(_wrap_tmux("\x1b_G%s;%s\x1b\\" % (ctrl, data[i:i + 4096])))
+        idc = "\x1b[38;2;%d;%d;%dm" % ((self.id >> 16) & 255, (self.id >> 8) & 255, self.id & 255)
+        cells = [idc + PLACEHOLDER + ROW_DIACRITICS[r] + ROW_DIACRITICS[0] + PLACEHOLDER * (cols - 1) + RST
+                 for r in range(self.rows)]
+        return "".join(out), cells, cols
+
+    def delete(self):
+        return _wrap_tmux("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\" % self.id)
+
+_GFX = None
+
+def frame_gfx(countdown):
+    global _GFX
+    now = datetime.datetime.now()
+    rem = (limit_dt(now) - now).total_seconds()
+    cols, _ = shutil.get_terminal_size((120, 4))
+    if _GFX is None or _GFX.rows != 4:
+        _GFX = GfxDigits(4)
+    if countdown:
+        big, label = hms(rem), (RED + "活動限界まで" + RST + " " + RED + "ACTIVE TIME REMAINING" + RST)
+        other = DIM + "現在時刻 " + RST + CRM + now.strftime("%H:%M:%S") + RST
+    else:
+        big = now.strftime("%H:%M:%S.") + "%03d" % (now.microsecond // 1000)
+        label = RED + "現在時刻" + RST + " " + RED + "LOCAL TIME" + RST
+        other = DIM + "活動限界まで " + RST + CRM + hms(rem, ms=False) + RST + DIM + "  LIMIT " + \
+            os.environ.get("EVA_LIMIT", "18:00") + RST
+    img, cells, W = _GFX.frame(big)
+    m = mode_for(rem)
+    scale = " ".join((REDBG + " %s " % x + RST) if x == m else (DIM + x + RST)
+                     for x in ("STOP", "SLOW", "NORMAL", "RACING", "DANGER"))
+    blink = (now.microsecond // 500000) == 0
+    status = (REDBG + " 警告 EMERGENCY " + RST) if (m in ("DANGER", "STOP") and blink) \
+        else (TAPE + "╱╱╱" + RST + " " + DIM + "MAGI ONLINE" + RST)
+    side = [label, other, scale, DIM + now.strftime("%Y.%m.%d %a").upper() + RST + "   " + status]
+    show_side = cols >= W + 4 + 50
+    out = [" " + cells[i] + ("   " + side[i] if show_side else "") for i in range(4)]
+    return img + "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
+
 def main():
     args = sys.argv[1:]
     countdown = "-c" in args or "--countdown" in args
     compact = "-s" in args or "--strip" in args
+    gfx = compact and ("--gfx" in args) and os.environ.get("EVA_GFX", "1") != "0"
     if not sys.stdout.isatty():
         print(frame(countdown, compact)); return
+    if gfx:
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")
+        try:
+            tty.setcbreak(fd)
+            def on_resize(*_):
+                global _GFX
+                _GFX = None
+                sys.stdout.write("\x1b[2J")
+            signal.signal(signal.SIGWINCH, on_resize)
+            while True:
+                sys.stdout.write(frame_gfx(countdown))
+                sys.stdout.flush()
+                r, _, _ = select.select([sys.stdin], [], [], 1 / 12)
+                if r and os.read(fd, 16)[:1] in (b"q", b"Q", b"\x1b", b"\x03"):
+                    break
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if _GFX is not None:
+                sys.stdout.write(_GFX.delete())
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            sys.stdout.write("\x1b[?25h\x1b[?1049l")
+            sys.stdout.flush()
+        return
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")

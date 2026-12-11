@@ -7,6 +7,6 @@ TMUX_BIN=/opt/homebrew/bin/tmux
 name="eva-$$"
 exec $TMUX_BIN -L eva -f ~/.config/eva/tmux.conf \
   new-session -s "$name" \; \
-  split-window -v -b -l 4 "$HOME/.local/bin/eva-clock --strip" \; \
+  split-window -v -b -l 4 "$HOME/.local/bin/eva-clock --strip --gfx" \; \
   select-pane -d -t "{top}" \; \
   select-pane -t "{bottom}"
