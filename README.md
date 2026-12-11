@@ -13,6 +13,8 @@ nominal `#5ee39b`, info `#4c96ff`.
 | `ghostty/config` | Ghostty config: palette, Share Tech Mono + Shippori Mincho for kanji, padding, EVA Dock icon, launches `eva-session` | `~/.config/ghostty/config` |
 | `ghostty/shaders/eva.glsl` | Shader: CRT tube (curvature, scanlines, chromatic aberration, phosphor glow, rolling band, grain; knobs at the top), hex field (A.T. field monitor), hazard tape in the padding, vignette; hexes light up around the text cursor, trail on cursor jumps, ripple on focus | `~/.config/ghostty/shaders/eva.glsl` |
 | `bin/eva-clock` | Live red seven-segment clock with milliseconds and unlit segments. `--strip` = 3-line pinned strip, `-c` = countdown to `EVA_LIMIT` (default `18:00`). `q` quits | `~/.local/bin/eva-clock` |
+| `bin/eva-logo` | Braille NERV mark in amber that sometimes glitches and mutates into a second figure in red (`--mutate`, `--static`, `EVA_MUTATE_CHANCE`, default 0.25). Shown when each shell starts inside `eva-session` | `~/.local/bin/eva-logo` |
+| `art/*.txt` | The two braille drawings used by `eva-logo` | `~/.config/eva/art/` |
 | `bin/eva-session` | Starts each Ghostty window as tmux: clock pinned on top (3 lines), shell below | `~/.local/bin/eva-session` |
 | `tmux/tmux.conf` | tmux config used only by `eva-session` (own socket `-L eva`); keeps the clock pane at 3 lines | `~/.config/eva/tmux.conf` |
 | `zsh/themes/eva.zsh-theme` | oh-my-zsh prompt: `┏━ 作戦部 ━▶ path ⎇ branch`, `警告 <code>` on failures, `現在時刻` clock on the right | `~/.oh-my-zsh/custom/themes/` |
@@ -31,7 +33,8 @@ mkdir -p ~/.config/ghostty/shaders ~/.config/eva ~/.local/bin ~/.claude/themes
 cp ghostty/config ~/.config/ghostty/config
 cp ghostty/shaders/eva.glsl ~/.config/ghostty/shaders/
 cp tmux/tmux.conf ~/.config/eva/tmux.conf
-cp bin/eva-clock bin/eva-session ~/.local/bin/ && chmod +x ~/.local/bin/eva-*
+mkdir -p ~/.config/eva/art && cp art/*.txt ~/.config/eva/art/
+cp bin/eva-clock bin/eva-session bin/eva-logo ~/.local/bin/ && chmod +x ~/.local/bin/eva-*
 cp zsh/themes/eva.zsh-theme ~/.oh-my-zsh/custom/themes/
 cp zsh/eva-banner.zsh ~/.oh-my-zsh/custom/
 cp claude-code/themes/*.json ~/.claude/themes/
@@ -76,5 +79,6 @@ hex background; regenerate it with
 - Ghostty shaders get no mouse position or wall clock (`iMouse` / `iDate` are
   unsupported), so the hover effect follows the text cursor and the clock lives
   in `eva-clock`.
-- Colors and style are inspired by the Evangelion UI library; no logos or
-  artwork from the series are included.
+- Colors and style are inspired by the Evangelion UI library. `art/nerv.txt`
+  is a fan braille rendering of the NERV mark from *Neon Genesis Evangelion*;
+  the series and its marks belong to their owners.

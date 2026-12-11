@@ -109,7 +109,11 @@ eva_banner() {
   unfunction _px _seg
 }
 
-if [[ -o interactive && -t 1 && -z $CLAUDECODE && ${EVA_BANNER:-1} != 0 &&
-      ( $TERM_PROGRAM == ghostty || $TERM_PROGRAM == Apple_Terminal ) ]]; then
-  eva_banner
+if [[ -o interactive && -t 1 && -z $CLAUDECODE && ${EVA_BANNER:-1} != 0 ]]; then
+  if [[ $TMUX == */eva,* ]]; then
+    # inside eva-session the clock is already pinned on top: show the mark instead
+    (( $+commands[eva-logo] )) && eva-logo
+  elif [[ $TERM_PROGRAM == ghostty || $TERM_PROGRAM == Apple_Terminal ]]; then
+    eva_banner
+  fi
 fi

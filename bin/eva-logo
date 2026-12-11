@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Draw the NERV mark in amber; now and then it glitches and mutates into the
+second figure in red.
+
+  eva-logo             mutate with probability EVA_MUTATE_CHANCE (default 0.25)
+  eva-logo --mutate    always mutate
+  eva-logo --static    never mutate
+Art lives in ~/.config/eva/art/{nerv,mutation}.txt
+"""
+import os, sys, time, random, shutil
+
+ART = os.path.expanduser(os.environ.get("EVA_ART_DIR", "~/.config/eva/art"))
+BLANK = "⠀"
+AMBER, RED, CREAM, DIM = (240, 135, 36), (255, 43, 28), (244, 232, 220), (107, 90, 78)
+RST = "\x1b[0m"
+
+def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
+
+def load(name):
+    with open(os.path.join(ART, name), encoding="utf-8") as f:
+        rows = [r.rstrip("\n").replace(" ", BLANK) for r in f]
+    rows = [r for r in rows]
+    blank = lambda r: all(ch == BLANK for ch in r)
+    while rows and blank(rows[0]): rows.pop(0)
+    while rows and blank(rows[-1]): rows.pop()
+    width = max(len(r) for r in rows)
+    rows = [r.ljust(width, BLANK) for r in rows]
+    # trim common empty left/right columns
+    left = min((len(r) - len(r.lstrip(BLANK)) for r in rows if not blank(r)), default=0)
+    right = max((len(r.rstrip(BLANK)) for r in rows), default=width)
+    return [r[left:right] for r in rows]
+
+def canvas(a, b):
+    H, W = max(len(a), len(b)), max(len(a[0]), len(b[0]))
+    def fit(art):
+        top = (H - len(art)) // 2
+        left = (W - len(art[0])) // 2
+        out = [BLANK * W] * H
+        out = list(out)
+        for i, r in enumerate(art):
+            out[top + i] = BLANK * left + r + BLANK * (W - left - len(r))
+        return out
+    return fit(a), fit(b), W, H
+
+def draw(rows, pad, colors=None, color=AMBER):
+    lines = []
+    for y, r in enumerate(rows):
+        if colors is None:
+            lines.append(pad + fg(color) + r + RST)
+        else:
+            out, last = [pad], None
+            for x, ch in enumerate(r):
+                c = colors[y][x]
+                if c != last:
+                    out.append(fg(c)); last = c
+                out.append(ch)
+            out.append(RST)
+            lines.append("".join(out))
+    return lines
+
+def main():
+    args = sys.argv[1:]
+    try:
+        a, b = load("nerv.txt"), load("mutation.txt")
+    except OSError:
+        return
+    A, B, W, H = canvas(a, b)
+    cols, rows = shutil.get_terminal_size((100, 40))
+    if W + 2 > cols:
+        return
+    pad = " " * max((cols - W) // 2, 1)
+    chance = float(os.environ.get("EVA_MUTATE_CHANCE", "0.25"))
+    mutate = "--mutate" in args or ("--static" not in args and random.random() < chance)
+    tty = sys.stdout.isatty()
+    caption_a = fg(DIM) + "GOD'S IN HIS HEAVEN · ALL'S RIGHT WITH THE WORLD" + RST
+    caption_b = "\x1b[48;2;255;43;28m\x1b[38;2;6;4;5m 警告 PATTERN BLUE \x1b[0m " + fg(RED) + "使徒 DETECTED" + RST
+
+    out = sys.stdout
+    out.write("\n" + "\n".join(draw(A, pad)) + "\n" + pad + caption_a + "\n")
+    out.flush()
+    if not (mutate and tty):
+        return
+
+    time.sleep(0.9)
+    rnd = [[random.random() for _ in range(W)] for _ in range(H)]
+    frames = 22
+    up = "\x1b[%dA" % (H + 1)
+    for f in range(1, frames + 1):
+        p = f / frames * 1.25
+        grid, colors = [], []
+        for y in range(H):
+            row, crow = [], []
+            for x in range(W):
+                r = rnd[y][x]
+                if r < p - 0.25:
+                    row.append(B[y][x]); crow.append(RED)
+                elif r < p:
+                    row.append(chr(0x2800 + random.randint(1, 255)))
+                    crow.append(CREAM if random.random() < 0.3 else RED)
+                else:
+                    row.append(A[y][x]); crow.append(AMBER)
+            grid.append("".join(row)); colors.append(crow)
+        out.write(up + "\r" + "\n".join(draw(grid, pad, colors)) + "\n\x1b[2K" +
+                  (pad + caption_b if f > frames * 0.6 else pad + caption_a) + "\n")
+        out.flush()
+        time.sleep(0.045)
+    out.write(up + "\r" + "\n".join(draw(B, pad, color=RED)) + "\n\x1b[2K" + pad + caption_b + "\n")
+    out.flush()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.stdout.write(RST + "\n")
