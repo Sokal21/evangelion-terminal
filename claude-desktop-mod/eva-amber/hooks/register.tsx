@@ -128,9 +128,8 @@ export const register: Register = on => {
       set = await $.theme.set(BASE)
     }
 
-    if (!set.isDrawn) {
-      $.ui.log(`eva-amber: ${set.reason}`)
-    }
+    // In the terminal nothing draws a look; stay quiet (set.isDrawn is false there).
+    void set
 
     return next(e)
   })

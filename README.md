@@ -1,5 +1,7 @@
 # evangelion-terminal
 
+![EVA Amber in Ghostty: pinned seven-segment clock, hex field, hazard tape, Claude Code in amber](docs/screenshot.png)
+
 An amber-on-black command-center look for macOS terminals and Claude Code,
 modelled on the palette and components of the
 [Evangelion UI](https://www.ff.bio/ui/evangelion) library (original theme):
