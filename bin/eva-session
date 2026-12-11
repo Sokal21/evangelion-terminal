@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Start a Ghostty window as: live EVA clock pinned on top, login shell below.
+# Each window gets its own tmux session; closing the window ends it.
+TMUX_BIN=/opt/homebrew/bin/tmux
+[[ -x $TMUX_BIN ]] || exec ${SHELL:-/bin/zsh} -l
+
+name="eva-$$"
+exec $TMUX_BIN -L eva -f ~/.config/eva/tmux.conf \
+  new-session -s "$name" \; \
+  split-window -v -b -l 3 "$HOME/.local/bin/eva-clock --strip" \; \
+  select-pane -d -t "{top}" \; \
+  select-pane -t "{bottom}"

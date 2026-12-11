@@ -1,0 +1,23 @@
+{
+  "name": "EVA Amber (Terminal.app)",
+  "base": "dark-ansi",
+  "overrides": {
+    "claude": "ansi:yellow",
+    "text": "ansi:whiteBright",
+    "inactive": "ansi:white",
+    "subtle": "ansi:blackBright",
+    "suggestion": "ansi:yellowBright",
+    "permission": "ansi:blue",
+    "remember": "ansi:blue",
+    "success": "ansi:green",
+    "error": "ansi:red",
+    "warning": "ansi:yellowBright",
+    "merged": "ansi:magenta",
+    "promptBorder": "ansi:yellow",
+    "planMode": "ansi:blue",
+    "autoAccept": "ansi:green",
+    "bashBorder": "ansi:red",
+    "ide": "ansi:cyan",
+    "fastMode": "ansi:yellowBright"
+  }
+}

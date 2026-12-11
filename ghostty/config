@@ -1,0 +1,52 @@
+# EVA Amber for Ghostty
+# Palette from the ff.bio Evangelion UI (original theme).
+
+font-family = Share Tech Mono
+font-size = 15
+adjust-cell-height = 12%
+
+background = 060405
+foreground = f4e8dc
+cursor-color = f08724
+cursor-text = 060405
+cursor-style = block
+selection-background = 5a2e0a
+selection-foreground = f4e8dc
+bold-is-bright = true
+
+palette = 0=#060405
+palette = 1=#e31c18
+palette = 2=#5ee39b
+palette = 3=#f08724
+palette = 4=#4c96ff
+palette = 5=#8e5bd6
+palette = 6=#39c5bb
+palette = 7=#cdbfb2
+palette = 8=#6b5a4e
+palette = 9=#ff4a3d
+palette = 10=#8cf0b8
+palette = 11=#ffb04f
+palette = 12=#7ab3ff
+palette = 13=#b38cf0
+palette = 14=#7fe5dc
+palette = 15=#f4e8dc
+
+window-padding-x = 18
+window-padding-y = 22
+window-padding-balance = true
+window-width = 120
+window-height = 36
+macos-titlebar-style = tabs
+
+# Dock / Cmd+Tab icon in EVA colors (Finder keeps the official one)
+macos-icon = custom-style
+macos-icon-frame = plastic
+macos-icon-ghost-color = #f08724
+macos-icon-screen-color = #060405,#1a0605,#4a0700
+
+# every window: live EVA clock pinned on top (tmux), shell below.
+# Remove this line to go back to a plain shell.
+command = ~/.local/bin/eva-session
+
+custom-shader = ~/.config/ghostty/shaders/eva.glsl
+custom-shader-animation = always

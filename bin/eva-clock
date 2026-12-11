@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""EVA clock: a live red seven-segment clock with milliseconds, after the
+Evangelion UI "active time remaining" panel. Unlit segments stay visible.
+
+  eva-clock            local time HH:MM:SS.mmm, countdown to EVA_LIMIT below
+  eva-clock -c         big countdown to EVA_LIMIT (default 18:00) instead
+  q / Esc / Ctrl+C     quit
+"""
+import os, sys, time, shutil, select, termios, tty, datetime, signal
+
+LIT   = (255, 43, 28)
+GHOST = (52, 8, 6)
+GROUND = (6, 4, 5)
+RST = "\x1b[0m"
+
+def fg(c): return "\x1b[38;2;%d;%d;%dm" % c
+def bg(c): return "\x1b[48;2;%d;%d;%dm" % c
+RED, DIM, CRM, AMB = fg(LIT), "\x1b[90m", "\x1b[97m", "\x1b[1;33m"
+REDBG, TAPE = bg(LIT) + fg(GROUND), "\x1b[43;30m"
+
+SEGS = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg",
+        "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
+
+def glyph_compact(ch):
+    """6x10 pixel digit (5 terminal lines tall)."""
+    px = {}
+    if ch in ":.":
+        for y in ((3, 6) if ch == ":" else (9,)):
+            px[(0, y)] = 2
+        return px, 1
+    on = SEGS[ch]
+    def fill(seg, xs, ys):
+        st = 2 if seg in on else 1
+        for y in ys:
+            for x in xs:
+                px[(x, y)] = st
+    fill("a", range(1, 5), [0]); fill("g", range(1, 5), [5]); fill("d", range(1, 5), [9])
+    fill("f", [0], range(1, 5)); fill("b", [5], range(1, 5))
+    fill("e", [0], range(6, 9)); fill("c", [5], range(6, 9))
+    return px, 6
+
+def glyph_mini(ch):
+    """4x6 pixel digit (3 terminal lines tall)."""
+    px = {}
+    if ch in ":.":
+        for y in ((1, 3) if ch == ":" else (4,)):
+            px[(0, y)] = 2
+        return px, 1
+    on = SEGS[ch]
+    def fill(seg, xs, ys):
+        st = 2 if seg in on else 1
+        for y in ys:
+            for x in xs:
+                px[(x, y)] = st
+    fill("a", [1, 2], [0]); fill("g", [1, 2], [2]); fill("d", [1, 2], [4])
+    fill("f", [0], [1]); fill("b", [3], [1]); fill("e", [0], [3]); fill("c", [3], [3])
+    return px, 4
+
+def glyph(ch, s):
+    """Pixel map {(x,y): 1 ghost | 2 lit} for one character at scale s, and its width."""
+    if s == 0:
+        return glyph_compact(ch)
+    if s == -1:
+        return glyph_mini(ch)
+    px = {}
+    if ch in ":.":
+        w = 2 * s
+        if ch == ":":
+            dots = [(5 * s, 7 * s), (11 * s, 13 * s)]
+        else:
+            dots = [(16 * s, 18 * s)]
+        for y0, y1 in dots:
+            for y in range(y0, y1):
+                for x in range(0, w):
+                    px[(x, y)] = 2
+        return px, w
+    w, t = 8 * s, s          # digit width, stroke thickness
+    H = 18 * s
+    mid = H // 2
+    on = SEGS[ch]
+    def fill(seg, x0, x1, y0, y1):
+        st = 2 if seg in on else 1
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                px[(x, y)] = st
+    fill("a", t + 1, w - t - 1, 0, t)
+    fill("g", t + 1, w - t - 1, mid - t // 2 - (t % 2), mid + t // 2)
+    fill("d", t + 1, w - t - 1, H - t, H)
+    fill("f", 0, t, t + 1, mid - 1)
+    fill("b", w - t, w, t + 1, mid - 1)
+    fill("e", 0, t, mid + 1, H - t - 1)
+    fill("c", w - t, w, mid + 1, H - t - 1)
+    return px, w
+
+def render(text, s):
+    """Return list of terminal lines (half-block pixels, two pixel rows per line)."""
+    px, x = {}, 0
+    gap = 2 * s if s > 0 else (2 if s == 0 else 1)
+    for ch in text:
+        g, w = glyph(ch, s)
+        for (gx, gy), v in g.items():
+            px[(x + gx, gy)] = v
+        x += w + gap
+    W, H = x - gap, {0: 10, -1: 6}.get(s, 18 * s)
+    col = {0: GROUND, 1: GHOST, 2: LIT}
+    lines = []
+    for y in range(0, H, 2):
+        out, last = [], None
+        for xx in range(W):
+            u, l = px.get((xx, y), 0), px.get((xx, y + 1), 0)
+            if u == 0 and l == 0:
+                cell = (None, " ")
+            else:
+                cell = ((col[u], col[l]), "▀")
+            if cell[0] != last:
+                out.append(RST if cell[0] is None else fg(cell[0][0]) + bg(cell[0][1]))
+                last = cell[0]
+            out.append(cell[1])
+        out.append(RST)
+        lines.append("".join(out))
+    return lines, W
+
+def limit_dt(now):
+    hh, mm = (os.environ.get("EVA_LIMIT", "18:00").split(":") + ["0"])[:2]
+    return now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+
+def hms(sec, ms=True):
+    sec = max(sec, 0.0)
+    h, r = divmod(int(sec), 3600)
+    m, s = divmod(r, 60)
+    base = "%d:%02d:%02d" % (h, m, s)
+    return base + ".%03d" % int((sec % 1) * 1000) if ms else base
+
+def mode_for(rem):
+    if rem <= 0: return "STOP"
+    if rem < 900: return "DANGER"
+    if rem < 3600: return "RACING"
+    if rem < 10800: return "NORMAL"
+    return "SLOW"
+
+def frame_compact(countdown):
+    """Five-line strip for a pinned pane: digits on the left, readouts on the right."""
+    now = datetime.datetime.now()
+    rem = (limit_dt(now) - now).total_seconds()
+    cols, _ = shutil.get_terminal_size((120, 6))
+    ms = "%03d" % (now.microsecond // 1000)
+    if countdown:
+        big, label = hms(rem), (RED + "活動限界まで" + RST + " " + RED + "ACTIVE TIME REMAINING" + RST)
+        other = DIM + "現在時刻 " + RST + CRM + now.strftime("%H:%M:%S") + RST
+    else:
+        big, label = now.strftime("%H:%M:%S.") + ms, (RED + "現在時刻" + RST + " " + RED + "LOCAL TIME" + RST)
+        other = DIM + "活動限界まで " + RST + CRM + hms(rem, ms=False) + RST + DIM + "  LIMIT " + \
+            os.environ.get("EVA_LIMIT", "18:00") + RST
+    lines, W = render(big, -1)
+    m = mode_for(rem)
+    scale = " ".join((REDBG + " %s " % x + RST) if x == m else (DIM + x + RST)
+                     for x in ("STOP", "SLOW", "NORMAL", "RACING", "DANGER"))
+    blink = (now.microsecond // 500000) == 0
+    status = (REDBG + " 警告 EMERGENCY " + RST) if (m in ("DANGER", "STOP") and blink) \
+        else (TAPE + "╱╱╱" + RST + " " + DIM + "MAGI ONLINE" + RST)
+    side = [label + "   " + other,
+            scale,
+            DIM + now.strftime("%Y.%m.%d %a").upper() + RST + "   " + status]
+    show_side = cols >= W + 4 + 60
+    out = [" " + lines[i] + ("   " + side[i] if show_side else "") for i in range(3)]
+    return "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
+
+def frame(countdown, compact=False):
+    if compact:
+        return frame_compact(countdown)
+    now = datetime.datetime.now()
+    lim = limit_dt(now)
+    rem = (lim - now).total_seconds()
+    cols, rows = shutil.get_terminal_size((100, 30))
+    if countdown:
+        big, label, sub = hms(rem), ("活動限界まで", "ACTIVE TIME REMAINING"), \
+            "現在時刻 %s" % now.strftime("%H:%M:%S")
+    else:
+        big = now.strftime("%H:%M:%S.") + "%03d" % (now.microsecond // 1000)
+        label = ("現在時刻", "LOCAL TIME")
+        sub = "活動限界まで %s   LIMIT %s" % (hms(rem, ms=False), os.environ.get("EVA_LIMIT", "18:00"))
+    s = 1
+    for cand in (3, 2):
+        _, w = render(big, cand)
+        if w + 6 <= cols and 9 * cand + 8 <= rows:
+            s = cand
+            break
+    lines, W = render(big, s)
+    W = max(W, 60)
+    pad = " " * max((cols - W) // 2, 1)
+    m = mode_for(rem)
+    scale = " ".join((REDBG + " %s " % x + RST) if x == m else (DIM + "[%s]" % x + RST)
+                     for x in ("STOP", "SLOW", "NORMAL", "RACING", "DANGER"))
+    blink = (now.microsecond // 500000) == 0
+    alarm = (REDBG + " 警告 EMERGENCY " + RST) if (m in ("DANGER", "STOP") and blink) else ""
+    out = []
+    top = max((rows - (len(lines) + 7)) // 2, 0)
+    out += [""] * top
+    out.append(pad + REDBG + " " * W + RST)
+    out.append(pad + RED + label[0] + RST + "  " + RED + label[1] + RST + "   " + alarm)
+    out.append("")
+    out += [pad + l for l in lines]
+    out.append("")
+    out.append(pad + scale)
+    out.append(pad + DIM + sub + "  ·  " + now.strftime("%Y.%m.%d") + "  ·  MAGI SYSTEM ONLINE" + RST)
+    out.append(pad + REDBG + " " * W + RST)
+    return "\x1b[H" + "\x1b[K\n".join(out) + "\x1b[K\x1b[J"
+
+def main():
+    args = sys.argv[1:]
+    countdown = "-c" in args or "--countdown" in args
+    compact = "-s" in args or "--strip" in args
+    if not sys.stdout.isatty():
+        print(frame(countdown, compact)); return
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J")
+    try:
+        tty.setcbreak(fd)
+        signal.signal(signal.SIGWINCH, lambda *_: sys.stdout.write("\x1b[2J"))
+        while True:
+            sys.stdout.write(frame(countdown, compact))
+            sys.stdout.flush()
+            r, _, _ = select.select([sys.stdin], [], [], 1 / 30)
+            if r and os.read(fd, 16)[:1] in (b"q", b"Q", b"\x1b", b"\x03"):
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stdout.write("\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+
+if __name__ == "__main__":
+    main()

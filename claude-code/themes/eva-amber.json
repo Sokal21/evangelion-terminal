@@ -1,0 +1,29 @@
+{
+  "name": "EVA Amber",
+  "base": "dark",
+  "overrides": {
+    "claude": "#f08724",
+    "text": "#f4e8dc",
+    "inactive": "#a3968b",
+    "subtle": "#5a4a40",
+    "suggestion": "#f0b424",
+    "permission": "#4c96ff",
+    "remember": "#4c96ff",
+    "success": "#5ee39b",
+    "error": "#e31c18",
+    "warning": "#f0b424",
+    "merged": "#4c96ff",
+    "promptBorder": "#f08724",
+    "planMode": "#4c96ff",
+    "autoAccept": "#5ee39b",
+    "bashBorder": "#e31c18",
+    "ide": "#4c96ff",
+    "fastMode": "#f0b424",
+    "diffAdded": "#0f3a24",
+    "diffRemoved": "#4a0700",
+    "diffAddedWord": "#1d6b43",
+    "diffRemovedWord": "#8a1410",
+    "userMessageBackground": "#1a0e0d",
+    "selectionBg": "#5a2e0a"
+  }
+}
