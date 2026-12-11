@@ -2,6 +2,8 @@
 # Palette from the ff.bio Evangelion UI (original theme).
 
 font-family = Share Tech Mono
+# kanji (作戦部, 現在時刻, 活動限界まで…) in mincho, as the Evangelion UI does
+font-family = Shippori Mincho
 font-size = 15
 adjust-cell-height = 12%
 
