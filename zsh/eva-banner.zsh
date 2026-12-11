@@ -112,7 +112,8 @@ eva_banner() {
 if [[ -o interactive && -t 1 && -z $CLAUDECODE && ${EVA_BANNER:-1} != 0 ]]; then
   if [[ $TMUX == */eva,* ]]; then
     # inside eva-session the clock is already pinned on top: show the mark instead
-    (( $+commands[eva-logo] )) && eva-logo
+    # full path: oh-my-zsh loads this before ~/.zshrc puts ~/.local/bin on PATH
+    [[ -x $HOME/.local/bin/eva-logo ]] && $HOME/.local/bin/eva-logo
   elif [[ $TERM_PROGRAM == ghostty || $TERM_PROGRAM == Apple_Terminal ]]; then
     eva_banner
   fi
