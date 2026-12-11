@@ -11,7 +11,7 @@ nominal `#5ee39b`, info `#4c96ff`.
 | Folder | What it is | Goes to |
 |---|---|---|
 | `ghostty/config` | Ghostty config: palette, Share Tech Mono + Shippori Mincho for kanji, padding, EVA Dock icon, launches `eva-session` | `~/.config/ghostty/config` |
-| `ghostty/shaders/eva.glsl` | Shader: hex field (A.T. field monitor), hazard tape in the padding, halation glow, scanlines, vignette; hexes light up around the text cursor, trail on cursor jumps, ripple on focus | `~/.config/ghostty/shaders/eva.glsl` |
+| `ghostty/shaders/eva.glsl` | Shader: CRT tube (curvature, scanlines, chromatic aberration, phosphor glow, rolling band, grain; knobs at the top), hex field (A.T. field monitor), hazard tape in the padding, vignette; hexes light up around the text cursor, trail on cursor jumps, ripple on focus | `~/.config/ghostty/shaders/eva.glsl` |
 | `bin/eva-clock` | Live red seven-segment clock with milliseconds and unlit segments. `--strip` = 3-line pinned strip, `-c` = countdown to `EVA_LIMIT` (default `18:00`). `q` quits | `~/.local/bin/eva-clock` |
 | `bin/eva-session` | Starts each Ghostty window as tmux: clock pinned on top (3 lines), shell below | `~/.local/bin/eva-session` |
 | `tmux/tmux.conf` | tmux config used only by `eva-session` (own socket `-L eva`); keeps the clock pane at 3 lines | `~/.config/eva/tmux.conf` |
