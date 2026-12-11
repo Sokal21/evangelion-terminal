@@ -127,7 +127,8 @@ def render(text, s):
 # Each terminal cell holds 2x3 sextant pixels; a sextant pixel is about 1.4x taller
 # than wide, so geometry is laid out in screen units and sampled per pixel.
 PX_ASPECT = float(os.environ.get("EVA_PX_ASPECT", "1.4"))   # pixel height / width
-SLANT = 0.16                                                 # italic lean
+SLANT = float(os.environ.get("EVA_SLANT", "0.16"))           # italic lean, big sizes only
+SLANT_MIN_PX = 24                                            # below this height digits stay upright
 
 def _seg_state(ch, x, y, W, H, T, gap):
     on, h = SEGS[ch], T / 2
@@ -146,6 +147,7 @@ def _seg_state(ch, x, y, W, H, T, gap):
 def seg_grid(text, rows_px):
     """Pixel grid {(x,y): 1|2} for text; digits after the second ':' are smaller."""
     H = float(rows_px)
+    slant = SLANT if rows_px >= SLANT_MIN_PX else 0.0
     big = (H, H * 0.58, H * 0.16)
     small = (H * 0.74, H * 0.74 * 0.58, H * 0.74 * 0.16)
     grid, xu, colons = {}, 0.0, 0                  # xu: pen position in screen units
@@ -165,16 +167,16 @@ def seg_grid(text, rows_px):
                 _seg_state(c, lx, ly, w, hh, t, t * 0.22) if 0 <= ly <= hh else 0
             adv, yo = w_ + t_ * 0.75, yoff
         x_first = int((xu - 1) * PX_ASPECT)
-        x_last = int((xu + adv + SLANT * H + 1) * PX_ASPECT)
+        x_last = int((xu + adv + slant * H + 1) * PX_ASPECT)
         for py in range(int(H)):
             y = py + 0.5
             for px in range(max(x_first, 0), x_last + 1):
-                lx = (px + 0.5) / PX_ASPECT - xu - SLANT * (H - y)
+                lx = (px + 0.5) / PX_ASPECT - xu - slant * (H - y)
                 s = shape(lx, y - yo)
                 if s:
                     grid[(px, py)] = max(grid.get((px, py), 0), s)
         xu += adv
-    width_px = int((xu + SLANT * H) * PX_ASPECT) + 2
+    width_px = int((xu + slant * H) * PX_ASPECT) + 2
     return grid, width_px
 
 def _sextant(mask):
