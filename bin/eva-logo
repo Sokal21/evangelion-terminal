@@ -58,6 +58,26 @@ def draw(rows, pad, colors=None, color=AMBER):
             lines.append("".join(out))
     return lines
 
+def settled_size(limit=1.5, still=0.3):
+    """A new window starts small and grows while it opens; wait until the size stops changing."""
+    def size():
+        try:
+            return os.get_terminal_size(sys.stdout.fileno())
+        except OSError:
+            return shutil.get_terminal_size((100, 40))
+    if not sys.stdout.isatty():
+        return tuple(size())
+    last, since, start = size(), time.time(), time.time()
+    while time.time() - start < limit:
+        time.sleep(0.05)
+        now = size()
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since >= still:
+            break
+    return tuple(last)
+
+
 def main():
     args = sys.argv[1:]
     try:
@@ -65,7 +85,7 @@ def main():
     except OSError:
         return
     A, B, W, H = canvas(a, b)
-    cols, rows = shutil.get_terminal_size((100, 40))
+    cols, rows = settled_size()
     if W + 2 > cols:
         return
     pad = " " * max((cols - W) // 2, 1)
