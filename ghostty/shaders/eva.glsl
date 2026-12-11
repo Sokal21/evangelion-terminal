@@ -3,7 +3,7 @@
 // Ghostty custom shader (Shadertoy-style): iChannel0 is the terminal.
 
 // ---- knobs: 0 turns an effect off ----
-#define CURVATURE   5.5    // screen bulge; higher = flatter (0 = flat)
+#define CURVATURE   0.0    // screen bulge; e.g. 5.5 = curved tube, higher = flatter (0 = flat)
 #define SCANLINES   0.18   // scanline depth
 #define ABERRATION  1.2    // red/blue fringe toward the edges, in px
 #define PHOSPHOR    0.75   // glow around bright glyphs
